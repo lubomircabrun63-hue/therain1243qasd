@@ -4,48 +4,55 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
-import java.util.Properties;
+import java.util.*;
+import java.util.regex.Pattern;
 
-/** Saturn Visuals */
+/** Saturn Visuals 2.0 */
 public class VisualsClient implements ClientModInitializer {
-    static final String[] NAMES = {"Watermark", "Coords", "Keystrokes", "Armor HUD", "Potion HUD",
-            "Target HUD", "Target Ring", "Jump Circles", "Trail", "Hit Particles", "China Hat",
-            "Crosshair", "Night Vision", "Module List"};
-    static final String[] THEMES = {"Rainbow", "Saturn", "Purple", "Cyan", "Red"};
-    static final int[] COLORS = {0, 0xFFF2B84B, 0xFFA66CFF, 0xFF45E0FF, 0xFFFF5566};
-    static final boolean[] on = {true, true, true, true, true, true, true, true, true, true,
-            false, false, false, true};
-    static int theme = 1;
+    static final String[] NAMES = {"Watermark", "Info", "Keystrokes", "Armor", "Effects", "Target HUD",
+            "Module List", "Crosshair", "China Hat", "Jump Circles", "Trail", "Hit Marker",
+            "Low HP Glow", "Totem Count", "Event Arrow"};
+    static final String[] THEMES = {"Saturn", "Rainbow", "Purple", "Ocean", "Sakura"};
+    static final boolean[] on = new boolean[NAMES.length];
+    static final float[] anim = new float[NAMES.length];
+    static int theme;
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("saturnvisuals.properties");
 
-    private boolean wasOnGround, wasLeft, wasRight, addedVision;
-    private final ArrayDeque<Long> left = new ArrayDeque<>();
-    private final ArrayDeque<Long> right = new ArrayDeque<>();
-    private LivingEntity target;
-    private long targetTime;
-    private int lastHurt, ticks;
+    static final Pattern COORDS = Pattern.compile(
+            "(-?\\d{1,6})(?:[\\s,;/]+[yY]?[:=]?\\s*)(-?\\d{1,6})(?:[\\s,;/]+[zZ]?[:=]?\\s*)(-?\\d{1,6})");
+    static final Pattern EVENT = Pattern.compile(
+            "(?iu)ивент|координат|метеор|аирдроп|сундук|маяк|вулкан|мистич|event");
+    static Vec3 goal;
+
+    record Circle(Vec3 pos, long start) { }
+    private final List<Circle> circles = new ArrayList<>();
+    private final ArrayDeque<Vec3> trail = new ArrayDeque<>();
+    private final ArrayDeque<Long> left = new ArrayDeque<>(), right = new ArrayDeque<>();
+    private boolean wasGround, wasLeft, wasRight;
+    private LivingEntity target, shown;
+    private long targetTime, hitTime;
+    private float targetAnim, hpAnim;
+    private int lastHurt;
 
     @Override
     public void onInitializeClient() {
@@ -57,16 +64,33 @@ public class VisualsClient implements ClientModInitializer {
             while (menu.consumeClick()) mc.setScreen(new Menu());
             tick(mc);
         });
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("visuals", "hud"), (g, d) -> draw(g));
+        ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
+            if (!overlay) readEvent(msg.getString());
+        });
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("visuals", "hud"), this::draw);
+        // заменяем ванильный прицел, а не рисуем поверх
+        HudElementRegistry.replaceElement(VanillaHudElements.CROSSHAIR, vanilla -> (g, d) -> {
+            if (on[7]) crosshair(g);
+            else vanilla.render(g, d);
+        });
+    }
+
+    static void readEvent(String raw) {
+        String s = raw.replaceAll("§.", "");
+        if (!EVENT.matcher(s).find()) return;
+        var m = COORDS.matcher(s);
+        if (m.find()) goal = new Vec3(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                Integer.parseInt(m.group(3)));
     }
 
     static void load() {
+        Arrays.fill(on, true);
         Properties p = new Properties();
         try (var in = Files.newInputStream(FILE)) {
             p.load(in);
             for (int i = 0; i < on.length; i++)
-                on[i] = Boolean.parseBoolean(p.getProperty(NAMES[i], "" + on[i]));
-            theme = Math.floorMod(Integer.parseInt(p.getProperty("theme", "1")), THEMES.length);
+                on[i] = Boolean.parseBoolean(p.getProperty(NAMES[i], "true"));
+            theme = Math.floorMod(Integer.parseInt(p.getProperty("theme", "0")), THEMES.length);
         } catch (Exception ignored) { }
     }
 
@@ -79,16 +103,66 @@ public class VisualsClient implements ClientModInitializer {
         } catch (Exception ignored) { }
     }
 
-    static int color() {
-        if (theme != 0) return COLORS[theme];
-        return java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 6000) / 6000f, 0.6f, 1f);
+    /** Переливающийся цвет темы, shift сдвигает фазу. */
+    static int color(int shift) {
+        float t = (System.currentTimeMillis() % 3000) / 3000f + shift / 100f;
+        float w = (float) (Math.sin(t * Math.PI * 2) + 1) / 2;
+        return switch (theme) {
+            case 1 -> java.awt.Color.HSBtoRGB(t % 1, 0.55f, 1f);
+            case 2 -> mix(0xFF8B5CFF, 0xFFE0A8FF, w);
+            case 3 -> mix(0xFF2F80FF, 0xFF45F0E0, w);
+            case 4 -> mix(0xFFFF6FA5, 0xFFFFD1E0, w);
+            default -> mix(0xFFFF9E3D, 0xFFFFE08A, w);
+        };
     }
 
-    private void ring(Minecraft mc, ParticleOptions type, double x, double y, double z,
-                      double radius, int count, double speed) {
-        for (int i = 0; i < count; i++) {
-            double a = Math.PI * 2 * i / count, cos = Math.cos(a), sin = Math.sin(a);
-            mc.level.addParticle(type, x + cos * radius, y, z + sin * radius, cos * speed, 0, sin * speed);
+    static int mix(int a, int b, float t) {
+        int out = 0xFF000000;
+        for (int s = 0; s <= 16; s += 8)
+            out |= (int) (((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s;
+        return out;
+    }
+
+    static int alpha(int c, float a) {
+        return (c & 0xFFFFFF) | (Math.max(4, (int) (a * 255)) << 24);
+    }
+
+    static void box(GuiGraphics g, int x, int y, int w, int h) {
+        g.fill(x + 1, y, x + w - 1, y + h, 0xC00E0E16);
+        g.fill(x, y + 1, x + 1, y + h - 1, 0xC00E0E16);
+        g.fill(x + w - 1, y + 1, x + w, y + h - 1, 0xC00E0E16);
+        for (int i = 1; i < w - 1; i++) g.fill(x + i, y, x + i + 1, y + 1, color(i / 3));
+    }
+
+    static void text(GuiGraphics g, String s, int x, int y, int c) {
+        g.drawString(Minecraft.getInstance().font, s, x, y, c, true);
+    }
+
+    static void line(GuiGraphics g, float x1, float y1, float x2, float y2, int c, int width) {
+        float dx = x2 - x1, dy = y2 - y1;
+        int len = (int) Math.ceil(Math.sqrt(dx * dx + dy * dy));
+        if (len > 1500) return;
+        g.pose().pushMatrix();
+        g.pose().translate(x1, y1);
+        g.pose().rotate((float) Math.atan2(dy, dx));
+        g.fill(0, 0, len, width, c);
+        g.pose().popMatrix();
+    }
+
+    /** Точка мира -> точка экрана, null если позади камеры. */
+    static float[] project(GuiGraphics g, double x, double y, double z) {
+        Vec3 v = Minecraft.getInstance().gameRenderer.projectPointToScreen(new Vec3(x, y, z));
+        if (v.z > 1) return null;
+        return new float[]{(float) (v.x + 1) / 2 * g.guiWidth(), (float) (1 - v.y) / 2 * g.guiHeight()};
+    }
+
+    static void circle(GuiGraphics g, Vec3 c, double radius, float a, int width) {
+        float[] prev = null;
+        for (int i = 0; i <= 48; i++) {
+            double an = Math.PI * 2 * i / 48;
+            float[] p = project(g, c.x + Math.cos(an) * radius, c.y, c.z + Math.sin(an) * radius);
+            if (p != null && prev != null) line(g, prev[0], prev[1], p[0], p[1], alpha(color(i * 2), a), width);
+            prev = p;
         }
     }
 
@@ -96,75 +170,91 @@ public class VisualsClient implements ClientModInitializer {
         var p = mc.player;
         if (p == null || mc.level == null) {
             target = null;
-            addedVision = false;
+            goal = null;
+            circles.clear();
+            trail.clear();
             return;
         }
         if (mc.isPaused()) return;
-        ticks++;
-        var dust = new DustParticleOptions(color() & 0xFFFFFF, 0.7f);
+        if (wasGround && !p.onGround() && p.getDeltaMovement().y > 0)
+            circles.add(new Circle(p.position().add(0, 0.05, 0), System.currentTimeMillis()));
+        wasGround = p.onGround();
+        if (p.isSprinting()) trail.add(p.position().add(0, 0.1, 0));
+        while (trail.size() > 20 || (!p.isSprinting() && !trail.isEmpty())) trail.poll();
 
         if (mc.crosshairPickEntity instanceof LivingEntity e) {
             if (e != target) lastHurt = e.hurtTime;
-            target = e;
+            target = shown = e;
             targetTime = System.currentTimeMillis();
         }
-        if (target != null && (!target.isAlive() || System.currentTimeMillis() - targetTime > 3000)) target = null;
-
         if (target != null) {
-            if (on[9] && target.hurtTime > lastHurt) {
-                for (int i = 0; i < 12; i++) {
-                    mc.level.addParticle(ParticleTypes.END_ROD, target.getX(), target.getY() + 1, target.getZ(),
-                            (Math.random() - 0.5) * 0.3, Math.random() * 0.2, (Math.random() - 0.5) * 0.3);
-                }
-            }
+            if (target.hurtTime > lastHurt) hitTime = System.currentTimeMillis();
             lastHurt = target.hurtTime;
-            if (on[6] && ticks % 2 == 0) {
-                double h = (Math.sin(ticks * 0.15) + 1) / 2 * target.getBbHeight();
-                ring(mc, dust, target.getX(), target.getY() + h, target.getZ(), target.getBbWidth() * 0.9, 16, 0);
+            if (!target.isAlive() || System.currentTimeMillis() - targetTime > 2500) target = null;
+        }
+        if (goal != null && Math.hypot(goal.x - p.getX(), goal.z - p.getZ()) < 8) goal = null;
+    }
+
+    private void crosshair(GuiGraphics g) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!mc.options.getCameraType().isFirstPerson()) return;
+        float scale = (float) mc.getWindow().getGuiScale();
+        g.pose().pushMatrix();
+        g.pose().scale(1 / scale, 1 / scale); // рисуем в пикселях экрана
+        int x = mc.getWindow().getWidth() / 2, y = mc.getWindow().getHeight() / 2;
+        int gap = mc.player != null && mc.player.isSprinting() ? 7 : 4, len = gap + 7;
+        g.fill(x - len, y - 1, x - gap, y + 1, color(0));
+        g.fill(x + gap, y - 1, x + len, y + 1, color(25));
+        g.fill(x - 1, y - len, x + 1, y - gap, color(50));
+        g.fill(x - 1, y + gap, x + 1, y + len, color(75));
+        g.fill(x - 1, y - 1, x + 1, y + 1, 0xFFFFFFFF);
+        g.pose().popMatrix();
+    }
+
+    private void world(GuiGraphics g, Minecraft mc, float partial) {
+        var p = mc.player;
+        long now = System.currentTimeMillis();
+        circles.removeIf(c -> now - c.start() > 900);
+        if (on[9]) for (Circle c : circles) {
+            float t = (now - c.start()) / 900f, ease = 1 - (1 - t) * (1 - t) * (1 - t);
+            circle(g, c.pos(), 0.3 + ease * 1.4, 1 - t, 2);
+            circle(g, c.pos(), 0.2 + ease * 1.1, (1 - t) / 2, 1);
+        }
+        if (on[10]) {
+            float[] prev = null;
+            int i = 0;
+            for (Vec3 v : trail) {
+                float[] s = project(g, v.x, v.y, v.z);
+                if (s != null && prev != null)
+                    line(g, prev[0], prev[1], s[0], s[1], alpha(color(i * 4), i / 20f), 3);
+                prev = s;
+                i++;
             }
         }
-
-        if (on[7] && wasOnGround && !p.onGround() && p.getDeltaMovement().y > 0)
-            ring(mc, dust, p.getX(), p.getY() + 0.1, p.getZ(), 0.8, 36, 0);
-        wasOnGround = p.onGround();
-
-        if (on[8] && p.isSprinting())
-            mc.level.addParticle(dust, p.getX(), p.getY() + 0.2, p.getZ(), 0, 0, 0);
-
-        // шляпа видна только от третьего лица (F5), чтобы не закрывать обзор
-        if (on[10] && !mc.options.getCameraType().isFirstPerson() && ticks % 3 == 0) {
-            for (int i = 0; i < 4; i++)
-                ring(mc, dust, p.getX(), p.getY() + p.getBbHeight() + 0.1 + i * 0.1, p.getZ(),
-                        0.6 - i * 0.17, 20 - i * 4, 0);
-        }
-
-        if (on[12]) {
-            if (addedVision || !p.hasEffect(MobEffects.NIGHT_VISION)) {
-                p.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 400, 0, false, false));
-                addedVision = true;
+        // шляпа: конус из линий, видно от третьего лица (F5)
+        if (on[8] && !mc.options.getCameraType().isFirstPerson()) {
+            Vec3 base = p.getPosition(partial).add(0, p.getBbHeight() + 0.02, 0);
+            float[] top = project(g, base.x, base.y + 0.32, base.z);
+            if (top == null) return;
+            for (int i = 0; i < 96; i++) {
+                double a = Math.PI * 2 * i / 96;
+                float[] s = project(g, base.x + Math.cos(a) * 0.65, base.y, base.z + Math.sin(a) * 0.65);
+                if (s != null) line(g, top[0], top[1], s[0], s[1], alpha(color(i), 0.35f), 2);
             }
-        } else if (addedVision) {
-            p.removeEffect(MobEffects.NIGHT_VISION);
-            addedVision = false;
+            circle(g, base, 0.65, 1, 2);
         }
     }
 
-    private void panel(GuiGraphics g, int x, int y, int w, int h) {
-        g.fill(x, y, x + w, y + h, 0xB0101018);
-        g.fill(x, y, x + 2, y + h, color());
-    }
-
-    private void text(GuiGraphics g, String s, int x, int y, int c) {
-        g.drawString(Minecraft.getInstance().font, s, x, y, c, true);
-    }
-
-    private void draw(GuiGraphics g) {
+    private void draw(GuiGraphics g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
         var p = mc.player;
         if (p == null || mc.options.hideGui) return;
-        int w = g.guiWidth(), h = g.guiHeight(), c = color(), y = 5;
-
+        int w = g.guiWidth(), h = g.guiHeight(), y = 5;
         long now = System.currentTimeMillis();
+        for (int i = 0; i < on.length; i++) anim[i] += ((on[i] ? 1 : 0) - anim[i]) * 0.12f;
+
+        world(g, mc, delta.getGameTimeDeltaPartialTick(true));
+
         boolean l = mc.options.keyAttack.isDown(), r = mc.options.keyUse.isDown();
         if (l && !wasLeft) left.add(now);
         if (r && !wasRight) right.add(now);
@@ -174,17 +264,17 @@ public class VisualsClient implements ClientModInitializer {
         while (!right.isEmpty() && now - right.peek() > 1000) right.poll();
 
         if (on[0]) {
-            var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(p.getUUID());
-            String s = "Saturn Visuals | " + mc.getFps() + " FPS | " + (info == null ? 0 : info.getLatency()) + " ms";
-            panel(g, 5, y, mc.font.width(s) + 12, 16);
-            text(g, s, 12, y + 4, c);
-            y += 20;
+            String s = "SATURN VISUALS  |  " + mc.getFps() + " FPS";
+            box(g, 5, y, mc.font.width(s) + 14, 17);
+            text(g, s, 12, y + 5, color(0));
+            y += 21;
         }
         if (on[1]) {
-            String s = String.format("XYZ %.0f %.0f %.0f | %s", p.getX(), p.getY(), p.getZ(), p.getDirection().getName());
-            panel(g, 5, y, mc.font.width(s) + 12, 16);
-            text(g, s, 12, y + 4, 0xFFFFFFFF);
-            y += 20;
+            double speed = Math.hypot(p.getX() - p.xOld, p.getZ() - p.zOld) * 20;
+            String s = String.format("XYZ %.0f %.0f %.0f  |  %.1f b/s", p.getX(), p.getY(), p.getZ(), speed);
+            box(g, 5, y, mc.font.width(s) + 14, 17);
+            text(g, s, 12, y + 5, 0xFFFFFFFF);
+            y += 21;
         }
         if (on[2]) {
             key(g, 27, y, 20, "W", mc.options.keyUp.isDown());
@@ -193,100 +283,142 @@ public class VisualsClient implements ClientModInitializer {
             key(g, 49, y + 22, 20, "D", mc.options.keyRight.isDown());
             key(g, 5, y + 44, 31, "L " + left.size(), l);
             key(g, 38, y + 44, 31, "R " + right.size(), r);
-            y += 68;
+            y += 70;
         }
-        if (on[4]) {
-            for (var e : p.getActiveEffects()) {
-                int sec = Math.max(0, e.getDuration() / 20);
-                String s = e.getEffect().value().getDisplayName().getString() + " " + (e.getAmplifier() + 1)
-                        + (e.isInfiniteDuration() ? "" : String.format("  %d:%02d", sec / 60, sec % 60));
-                panel(g, 5, y, mc.font.width(s) + 12, 14);
-                text(g, s, 12, y + 3, 0xFFFFFFFF);
-                y += 16;
-            }
+        if (on[4]) for (var e : p.getActiveEffects()) {
+            int sec = Math.max(0, e.getDuration() / 20);
+            String s = e.getEffect().value().getDisplayName().getString() + " " + (e.getAmplifier() + 1)
+                    + (e.isInfiniteDuration() ? "" : String.format("  %d:%02d", sec / 60, sec % 60));
+            box(g, 5, y, mc.font.width(s) + 14, 15);
+            text(g, s, 12, y + 4, 0xFFFFFFFF);
+            y += 18;
         }
         if (on[3]) {
-            EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS,
-                    EquipmentSlot.FEET, EquipmentSlot.MAINHAND};
             int ay = h - 100;
-            for (EquipmentSlot slot : slots) {
-                ItemStack item = p.getItemBySlot(slot);
+            for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST,
+                    EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND}) {
+                var item = p.getItemBySlot(slot);
                 if (item.isEmpty()) continue;
                 g.renderItem(item, w - 22, ay);
                 g.renderItemDecorations(mc.font, item, w - 22, ay);
-                if (item.isDamageableItem()) {
-                    String s = "" + (item.getMaxDamage() - item.getDamageValue());
-                    text(g, s, w - 26 - mc.font.width(s), ay + 4, c);
-                }
                 ay += 18;
             }
         }
-        if (on[5] && target != null) {
-            int x = w / 2 + 20, ty = h / 2 + 10;
-            float part = Math.max(0, Math.min(1, target.getHealth() / target.getMaxHealth()));
-            panel(g, x, ty, 130, 36);
-            text(g, target.getName().getString(), x + 8, ty + 5, 0xFFFFFFFF);
-            text(g, String.format("%.1f HP | %.1f m", target.getHealth(), p.distanceTo(target)), x + 8, ty + 16, 0xFFBBBBBB);
-            g.fill(x + 8, ty + 28, x + 122, ty + 32, 0xFF333340);
-            g.fill(x + 8, ty + 28, x + 8 + (int) (114 * part), ty + 32, c);
+        targetAnim += ((on[5] && target != null ? 1 : 0) - targetAnim) * 0.15f;
+        if (targetAnim > 0.05f && shown != null) {
+            float part = Math.max(0, Math.min(1, shown.getHealth() / shown.getMaxHealth()));
+            hpAnim += (part - hpAnim) * 0.1f;
+            g.pose().pushMatrix();
+            g.pose().translate(w / 2f + 85, h / 2f + 30);
+            g.pose().scale(targetAnim, targetAnim);
+            box(g, -65, -20, 130, 40);
+            text(g, shown.getName().getString(), -57, -14, 0xFFFFFFFF);
+            text(g, String.format("%.1f HP", shown.getHealth()), -57, -2, 0xFFBBBBBB);
+            g.fill(-57, 11, 57, 15, 0xFF2A2A38);
+            g.fill(-57, 11, -57 + (int) (114 * hpAnim), 15, color(0));
+            g.pose().popMatrix();
         }
-        if (on[11]) {
-            int x = w / 2, cy = h / 2;
-            g.fill(x - 7, cy, x - 3, cy + 1, c);
-            g.fill(x + 4, cy, x + 8, cy + 1, c);
-            g.fill(x, cy - 7, x + 1, cy - 3, c);
-            g.fill(x, cy + 4, x + 1, cy + 8, c);
-        }
-        if (on[13]) {
+        if (on[6]) {
             int my = 5;
-            for (int i = 0; i < 13; i++) {
-                if (!on[i]) continue;
-                int tw = mc.font.width(NAMES[i]);
-                g.fill(w - tw - 10, my, w, my + 11, 0xB0101018);
-                g.fill(w - 2, my, w, my + 11, c);
-                text(g, NAMES[i], w - tw - 6, my + 2, c);
+            for (int i = 0; i < NAMES.length; i++) {
+                if (anim[i] < 0.03f) continue;
+                int tw = mc.font.width(NAMES[i]), x = w - (int) ((tw + 9) * anim[i]);
+                g.fill(x, my, x + tw + 9, my + 11, 0xC00E0E16);
+                g.fill(w - 2, my, w, my + 11, color(i * 5));
+                text(g, NAMES[i], x + 4, my + 2, color(i * 5));
                 my += 11;
             }
+        }
+        float hit = 1 - (now - hitTime) / 300f;
+        if (on[11] && hit > 0) for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+                line(g, w / 2f + sx * 5, h / 2f + sy * 5, w / 2f + sx * 10, h / 2f + sy * 10,
+                        alpha(0xFFFFFFFF, hit), 1);
+        if (on[12] && p.getHealth() < 8) {
+            float pulse = 0.25f + 0.15f * (float) Math.sin(now / 150.0);
+            g.fillGradient(0, 0, w, h / 5, alpha(0xFFFF2030, pulse), 0x00FF2030);
+            g.fillGradient(0, h - h / 5, w, h, 0x00FF2030, alpha(0xFFFF2030, pulse));
+        }
+        if (on[13]) {
+            int totems = 0;
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                var item = p.getInventory().getItem(i);
+                if (item.is(Items.TOTEM_OF_UNDYING)) totems += item.getCount();
+            }
+            if (totems > 0) {
+                g.renderItem(Items.TOTEM_OF_UNDYING.getDefaultInstance(), w / 2 - 14, h / 2 + 14);
+                text(g, "x" + totems, w / 2 + 3, h / 2 + 19, color(0));
+            }
+        }
+        if (on[14] && goal != null) {
+            double dx = goal.x - p.getX(), dz = goal.z - p.getZ();
+            float angle = (float) (Math.atan2(-dx, dz) - Math.toRadians(p.getYRot()));
+            g.pose().pushMatrix();
+            g.pose().translate(w / 2f, h / 2f);
+            g.pose().rotate(angle);
+            for (int i = 0; i < 9; i++) g.fill(-i, -38 + i, i + 1, -37 + i, color(i * 3));
+            g.pose().popMatrix();
+            String s = String.format("Ивент: %.0f %.0f %.0f  (%.0f м)", goal.x, goal.y, goal.z, Math.hypot(dx, dz));
+            int tw = mc.font.width(s);
+            box(g, w / 2 - tw / 2 - 7, 24, tw + 14, 17);
+            text(g, s, w / 2 - tw / 2, 29, 0xFFFFFFFF);
         }
     }
 
     private void key(GuiGraphics g, int x, int y, int w, String s, boolean down) {
-        Minecraft mc = Minecraft.getInstance();
-        g.fill(x, y, x + w, y + 20, down ? color() : 0xB0101018);
-        g.drawCenteredString(mc.font, s, x + w / 2, y + 6, down ? 0xFF000000 : 0xFFFFFFFF);
+        g.fill(x, y, x + w, y + 20, down ? color(x) : 0xC00E0E16);
+        g.drawCenteredString(Minecraft.getInstance().font, s, x + w / 2, y + 6, down ? 0xFF000000 : 0xFFFFFFFF);
     }
 
     static class Menu extends Screen {
+        private final long opened = System.currentTimeMillis();
+        private final float[] knob = new float[NAMES.length];
+
         Menu() {
             super(Component.literal("Saturn Visuals"));
         }
 
-        private static Component label(int i) {
-            return Component.literal((on[i] ? "§a● " : "§7○ ") + NAMES[i]);
-        }
+        private int cellX(int i) { return width / 2 - 152 + (i % 2) * 154; }
+
+        private int cellY(int i) { return height / 2 - 88 + (i / 2) * 22; }
 
         @Override
-        protected void init() {
-            int x = width / 2 - 125, y = height / 2 - 90;
+        public void render(GuiGraphics g, int mx, int my, float delta) {
+            float t = Math.min(1, (System.currentTimeMillis() - opened) / 250f);
+            int slide = (int) ((1 - t) * (1 - t) * 60);
+            g.fill(0, 0, width, height, alpha(0xFF000000, t * 0.45f));
+            g.pose().pushMatrix();
+            g.pose().translate(0, slide);
+            box(g, width / 2 - 162, height / 2 - 115, 324, 230);
+            g.drawCenteredString(font, "SATURN VISUALS", width / 2, height / 2 - 105, color(0));
             for (int i = 0; i < NAMES.length; i++) {
-                int n = i;
-                addRenderableWidget(Button.builder(label(n), b -> {
-                    on[n] = !on[n];
-                    b.setMessage(label(n));
-                }).bounds(x + (i % 2) * 127, y + (i / 2) * 22, 123, 20).build());
+                int x = cellX(i), y = cellY(i);
+                boolean hover = mx >= x && mx < x + 150 && my >= y && my < y + 19;
+                knob[i] += ((on[i] ? 1 : 0) - knob[i]) * 0.2f;
+                g.fill(x, y, x + 150, y + 19, hover ? 0xFF262638 : 0xFF181824);
+                text(g, NAMES[i], x + 7, y + 6, on[i] ? 0xFFFFFFFF : 0xFF8888A0);
+                g.fill(x + 122, y + 5, x + 144, y + 14, mix(0xFF3A3A4C, color(i * 4), knob[i]));
+                int kx = x + 123 + (int) (13 * knob[i]);
+                g.fill(kx, y + 6, kx + 7, y + 13, 0xFFFFFFFF);
             }
-            addRenderableWidget(Button.builder(Component.literal("Theme: " + THEMES[theme]), b -> {
-                theme = (theme + 1) % THEMES.length;
-                b.setMessage(Component.literal("Theme: " + THEMES[theme]));
-            }).bounds(x, y + 158, 250, 20).build());
+            g.drawCenteredString(font, "Тема: " + THEMES[theme] + " (клик)", width / 2, height / 2 + 80, color(0));
+            g.drawCenteredString(font, "Убрать метку ивента", width / 2, height / 2 + 98, 0xFF8888A0);
+            g.pose().popMatrix();
         }
 
         @Override
-        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            g.fill(width / 2 - 135, height / 2 - 115, width / 2 + 135, height / 2 + 95, 0xE0101018);
-            g.fill(width / 2 - 135, height / 2 - 115, width / 2 + 135, height / 2 - 113, color());
-            g.drawCenteredString(font, "SATURN VISUALS", width / 2, height / 2 - 105, color());
-            super.render(g, mouseX, mouseY, delta);
+        public boolean mouseClicked(MouseButtonEvent e, boolean doubled) {
+            for (int i = 0; i < NAMES.length; i++) {
+                if (e.x() >= cellX(i) && e.x() < cellX(i) + 150 && e.y() >= cellY(i) && e.y() < cellY(i) + 19) {
+                    on[i] = !on[i];
+                    return true;
+                }
+            }
+            if (Math.abs(e.x() - width / 2.0) < 90) {
+                if (Math.abs(e.y() - (height / 2 + 84)) < 8) theme = (theme + 1) % THEMES.length;
+                if (Math.abs(e.y() - (height / 2 + 102)) < 8) goal = null;
+            }
+            return true;
         }
 
         @Override
