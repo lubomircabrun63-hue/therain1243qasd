@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "visuals",
+  "version": "${version}",
+  "name": "Visuals",
+  "description": "HUD, CPS, jump circles and trail",
+  "environment": "client",
+  "mixins": ["saturn.mixins.json"],
+  "entrypoints": { "client": ["com.example.visuals.VisualsClient"] },
+  "depends": { "fabricloader": ">=0.18.0", "minecraft": "1.21.11", "java": ">=21", "fabric-api": "*" }
+}
