@@ -14,6 +14,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -31,7 +35,18 @@ import java.util.regex.Pattern;
 public class VisualsClient implements ClientModInitializer {
     static final String[] NAMES = {"Watermark", "Info", "Keystrokes", "Armor", "Effects", "Target HUD",
             "Module List", "Crosshair", "China Hat", "Jump Circles", "Trail", "Hit Marker",
-            "Low HP Glow", "Totem Count", "Event Arrow"};
+            "Low HP Glow", "Totem Count", "Event Arrow",
+            "Nimbus", "Target Ring", "Hit Particles", "Hit Sound", "World Particles", "Night Vision", "Clock"};
+    static final String[] CATS = {"Мир", "ПВП", "Визуалы", "Экран"};
+    static final int[] CAT = {3,3,3,3,3,1,3,3,2,2,2,1,3,1,0,2,1,1,1,0,0,3};
+    static final int[] SIZES = {50, 75, 100, 125, 150, 200};
+    static final int[] size = new int[NAMES.length];
+    static final boolean[] HAS_SIZE = new boolean[NAMES.length];
+    static {
+        for (int i : new int[]{7,8,9,10,11,14,15,16,17,18,19}) HAS_SIZE[i] = true;
+    }
+    static float k(int i) { return SIZES[size[i]] / 100f; }
+    private boolean addedVision;
     static final String[] THEMES = {"Saturn", "Rainbow", "Purple", "Ocean", "Sakura"};
     static final boolean[] on = new boolean[NAMES.length];
     static final float[] anim = new float[NAMES.length];
@@ -85,11 +100,15 @@ public class VisualsClient implements ClientModInitializer {
 
     static void load() {
         Arrays.fill(on, true);
+        on[19] = on[20] = false;
+        Arrays.fill(size, 2);
         Properties p = new Properties();
         try (var in = Files.newInputStream(FILE)) {
             p.load(in);
             for (int i = 0; i < on.length; i++)
-                on[i] = Boolean.parseBoolean(p.getProperty(NAMES[i], "true"));
+                on[i] = Boolean.parseBoolean(p.getProperty(NAMES[i], "" + on[i]));
+            for (int i = 0; i < size.length; i++)
+                size[i] = Math.floorMod(Integer.parseInt(p.getProperty(NAMES[i] + ".size", "2")), SIZES.length);
             theme = Math.floorMod(Integer.parseInt(p.getProperty("theme", "0")), THEMES.length);
         } catch (Exception ignored) { }
     }
@@ -97,6 +116,7 @@ public class VisualsClient implements ClientModInitializer {
     static void save() {
         Properties p = new Properties();
         for (int i = 0; i < on.length; i++) p.setProperty(NAMES[i], "" + on[i]);
+        for (int i = 0; i < size.length; i++) p.setProperty(NAMES[i] + ".size", "" + size[i]);
         p.setProperty("theme", "" + theme);
         try (var out = Files.newOutputStream(FILE)) {
             p.store(out, "Saturn Visuals");
@@ -173,6 +193,7 @@ public class VisualsClient implements ClientModInitializer {
             goal = null;
             circles.clear();
             trail.clear();
+            addedVision = false;
             return;
         }
         if (mc.isPaused()) return;
@@ -180,7 +201,7 @@ public class VisualsClient implements ClientModInitializer {
             circles.add(new Circle(p.position().add(0, 0.05, 0), System.currentTimeMillis()));
         wasGround = p.onGround();
         if (p.isSprinting()) trail.add(p.position().add(0, 0.1, 0));
-        while (trail.size() > 20 || (!p.isSprinting() && !trail.isEmpty())) trail.poll();
+        while (trail.size() > (int) (20 * k(10)) || (!p.isSprinting() && !trail.isEmpty())) trail.poll();
 
         if (mc.crosshairPickEntity instanceof LivingEntity e) {
             if (e != target) lastHurt = e.hurtTime;
@@ -188,9 +209,27 @@ public class VisualsClient implements ClientModInitializer {
             targetTime = System.currentTimeMillis();
         }
         if (target != null) {
-            if (target.hurtTime > lastHurt) hitTime = System.currentTimeMillis();
+            if (target.hurtTime > lastHurt) {
+                hitTime = System.currentTimeMillis();
+                if (on[18]) p.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.5f, k(18));
+                if (on[17]) for (int i = 0; i < (int) (12 * k(17)); i++)
+                    mc.level.addParticle(ParticleTypes.END_ROD, target.getX(), target.getY() + 1, target.getZ(),
+                            (Math.random() - 0.5) * 0.3, Math.random() * 0.2, (Math.random() - 0.5) * 0.3);
+            }
             lastHurt = target.hurtTime;
             if (!target.isAlive() || System.currentTimeMillis() - targetTime > 2500) target = null;
+        }
+        if (on[19]) for (int i = 0; i < (int) (2 * k(19)); i++)
+            mc.level.addParticle(ParticleTypes.END_ROD, p.getX() + (Math.random() - 0.5) * 24,
+                    p.getY() + Math.random() * 8, p.getZ() + (Math.random() - 0.5) * 24, 0, -0.02, 0);
+        if (on[20]) {
+            if (addedVision || !p.hasEffect(MobEffects.NIGHT_VISION)) {
+                p.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 400, 0, false, false));
+                addedVision = true;
+            }
+        } else if (addedVision) {
+            p.removeEffect(MobEffects.NIGHT_VISION);
+            addedVision = false;
         }
         if (goal != null && Math.hypot(goal.x - p.getX(), goal.z - p.getZ()) < 8) goal = null;
     }
@@ -202,7 +241,7 @@ public class VisualsClient implements ClientModInitializer {
         g.pose().pushMatrix();
         g.pose().scale(1 / scale, 1 / scale); // рисуем в пикселях экрана
         int x = mc.getWindow().getWidth() / 2, y = mc.getWindow().getHeight() / 2;
-        int gap = mc.player != null && mc.player.isSprinting() ? 7 : 4, len = gap + 7;
+        int gap = mc.player != null && mc.player.isSprinting() ? 7 : 4, len = gap + (int) (7 * k(7));
         g.fill(x - len, y - 1, x - gap, y + 1, color(0));
         g.fill(x + gap, y - 1, x + len, y + 1, color(25));
         g.fill(x - 1, y - len, x + 1, y - gap, color(50));
@@ -217,8 +256,8 @@ public class VisualsClient implements ClientModInitializer {
         circles.removeIf(c -> now - c.start() > 900);
         if (on[9]) for (Circle c : circles) {
             float t = (now - c.start()) / 900f, ease = 1 - (1 - t) * (1 - t) * (1 - t);
-            circle(g, c.pos(), 0.3 + ease * 1.4, 1 - t, 2);
-            circle(g, c.pos(), 0.2 + ease * 1.1, (1 - t) / 2, 1);
+            circle(g, c.pos(), (0.3 + ease * 1.4) * k(9), 1 - t, 2);
+            circle(g, c.pos(), (0.2 + ease * 1.1) * k(9), (1 - t) / 2, 1);
         }
         if (on[10]) {
             float[] prev = null;
@@ -226,22 +265,27 @@ public class VisualsClient implements ClientModInitializer {
             for (Vec3 v : trail) {
                 float[] s = project(g, v.x, v.y, v.z);
                 if (s != null && prev != null)
-                    line(g, prev[0], prev[1], s[0], s[1], alpha(color(i * 4), i / 20f), 3);
+                    line(g, prev[0], prev[1], s[0], s[1], alpha(color(i * 4), i / (float) trail.size()), 3);
                 prev = s;
                 i++;
             }
         }
+        if (on[16] && target != null) {
+            double up = (Math.sin(now / 300.0) + 1) / 2 * target.getBbHeight();
+            circle(g, target.getPosition(partial).add(0, up, 0), target.getBbWidth() * k(16), 1, 2);
+        }
+        if (on[15] && !mc.options.getCameraType().isFirstPerson())
+            circle(g, p.getPosition(partial).add(0, p.getBbHeight() + 0.55, 0), 0.32 * k(15), 1, 3);
         // шляпа: конус из линий, видно от третьего лица (F5)
         if (on[8] && !mc.options.getCameraType().isFirstPerson()) {
             Vec3 base = p.getPosition(partial).add(0, p.getBbHeight() + 0.02, 0);
             float[] top = project(g, base.x, base.y + 0.32, base.z);
-            if (top == null) return;
-            for (int i = 0; i < 96; i++) {
+            if (top != null) for (int i = 0; i < 96; i++) {
                 double a = Math.PI * 2 * i / 96;
-                float[] s = project(g, base.x + Math.cos(a) * 0.65, base.y, base.z + Math.sin(a) * 0.65);
+                float[] s = project(g, base.x + Math.cos(a) * 0.65 * k(8), base.y, base.z + Math.sin(a) * 0.65 * k(8));
                 if (s != null) line(g, top[0], top[1], s[0], s[1], alpha(color(i), 0.35f), 2);
             }
-            circle(g, base, 0.65, 1, 2);
+            circle(g, base, 0.65 * k(8), 1, 2);
         }
     }
 
@@ -318,6 +362,11 @@ public class VisualsClient implements ClientModInitializer {
             g.fill(-57, 11, -57 + (int) (114 * hpAnim), 15, color(0));
             g.pose().popMatrix();
         }
+        if (on[21]) {
+            String time = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+            box(g, w / 2 - 22, 4, 44, 17);
+            g.drawCenteredString(mc.font, time, w / 2, 9, color(0));
+        }
         if (on[6]) {
             int my = 5;
             for (int i = 0; i < NAMES.length; i++) {
@@ -332,7 +381,7 @@ public class VisualsClient implements ClientModInitializer {
         float hit = 1 - (now - hitTime) / 300f;
         if (on[11] && hit > 0) for (int sx = -1; sx <= 1; sx += 2)
             for (int sy = -1; sy <= 1; sy += 2)
-                line(g, w / 2f + sx * 5, h / 2f + sy * 5, w / 2f + sx * 10, h / 2f + sy * 10,
+                line(g, w / 2f + sx * 5, h / 2f + sy * 5, w / 2f + sx * 10 * k(11), h / 2f + sy * 10 * k(11),
                         alpha(0xFFFFFFFF, hit), 1);
         if (on[12] && p.getHealth() < 8) {
             float pulse = 0.25f + 0.15f * (float) Math.sin(now / 150.0);
@@ -356,6 +405,7 @@ public class VisualsClient implements ClientModInitializer {
             g.pose().pushMatrix();
             g.pose().translate(w / 2f, h / 2f);
             g.pose().rotate(angle);
+            g.pose().scale(k(14), k(14));
             for (int i = 0; i < 9; i++) g.fill(-i, -38 + i, i + 1, -37 + i, color(i * 3));
             g.pose().popMatrix();
             String s = String.format("Ивент: %.0f %.0f %.0f  (%.0f м)", goal.x, goal.y, goal.z, Math.hypot(dx, dz));
@@ -373,51 +423,71 @@ public class VisualsClient implements ClientModInitializer {
     static class Menu extends Screen {
         private final long opened = System.currentTimeMillis();
         private final float[] knob = new float[NAMES.length];
+        private static int cat = 3;
 
         Menu() {
             super(Component.literal("Saturn Visuals"));
         }
 
-        private int cellX(int i) { return width / 2 - 152 + (i % 2) * 154; }
+        private int left() { return width / 2 - 160; }
 
-        private int cellY(int i) { return height / 2 - 88 + (i / 2) * 22; }
+        private int top() { return height / 2 - 115; }
+
+        private List<Integer> modules() {
+            List<Integer> list = new ArrayList<>();
+            for (int i = 0; i < NAMES.length; i++) if (CAT[i] == cat) list.add(i);
+            return list;
+        }
+
+        private static boolean in(double mx, double my, int x, int y, int w) {
+            return mx >= x && mx < x + w && my >= y && my < y + 18;
+        }
 
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
             float t = Math.min(1, (System.currentTimeMillis() - opened) / 250f);
-            int slide = (int) ((1 - t) * (1 - t) * 60);
+            int x = left(), y = top();
             g.fill(0, 0, width, height, alpha(0xFF000000, t * 0.45f));
             g.pose().pushMatrix();
-            g.pose().translate(0, slide);
-            box(g, width / 2 - 162, height / 2 - 115, 324, 230);
-            g.drawCenteredString(font, "SATURN VISUALS", width / 2, height / 2 - 105, color(0));
-            for (int i = 0; i < NAMES.length; i++) {
-                int x = cellX(i), y = cellY(i);
-                boolean hover = mx >= x && mx < x + 150 && my >= y && my < y + 19;
-                knob[i] += ((on[i] ? 1 : 0) - knob[i]) * 0.2f;
-                g.fill(x, y, x + 150, y + 19, hover ? 0xFF262638 : 0xFF181824);
-                text(g, NAMES[i], x + 7, y + 6, on[i] ? 0xFFFFFFFF : 0xFF8888A0);
-                g.fill(x + 122, y + 5, x + 144, y + 14, mix(0xFF3A3A4C, color(i * 4), knob[i]));
-                int kx = x + 123 + (int) (13 * knob[i]);
-                g.fill(kx, y + 6, kx + 7, y + 13, 0xFFFFFFFF);
+            g.pose().translate(0, (1 - t) * (1 - t) * 60);
+            box(g, x, y, 320, 232);
+            text(g, "SATURN VISUALS", x + 10, y + 9, color(0));
+            for (int c = 0; c < CATS.length; c++) {
+                int cy = y + 28 + c * 22;
+                g.fill(x + 6, cy, x + 82, cy + 18, c == cat ? alpha(color(c * 8), 0.45f) : 0xFF181824);
+                text(g, CATS[c], x + 13, cy + 5, 0xFFFFFFFF);
             }
-            g.drawCenteredString(font, "Тема: " + THEMES[theme] + " (клик)", width / 2, height / 2 + 80, color(0));
-            g.drawCenteredString(font, "Убрать метку ивента", width / 2, height / 2 + 98, 0xFF8888A0);
+            int row = 0;
+            for (int i : modules()) {
+                int ry = y + 28 + row++ * 20;
+                knob[i] += ((on[i] ? 1 : 0) - knob[i]) * 0.2f;
+                g.fill(x + 90, ry, x + 314, ry + 18, in(mx, my, x + 90, ry, 224) ? 0xFF262638 : 0xFF181824);
+                text(g, NAMES[i], x + 97, ry + 5, on[i] ? 0xFFFFFFFF : 0xFF8888A0);
+                if (HAS_SIZE[i]) text(g, SIZES[size[i]] + "%", x + 245, ry + 5, color(0));
+                g.fill(x + 286, ry + 5, x + 308, ry + 14, mix(0xFF3A3A4C, color(i * 4), knob[i]));
+                int kx = x + 287 + (int) (13 * knob[i]);
+                g.fill(kx, ry + 6, kx + 7, ry + 13, 0xFFFFFFFF);
+            }
+            text(g, "Тема: " + THEMES[theme], x + 10, y + 196, color(0));
+            text(g, "Сброс метки", x + 10, y + 214, 0xFF8888A0);
+            text(g, "ЛКМ вкл/выкл, ПКМ размер", x + 100, y + 214, 0xFF666680);
             g.pose().popMatrix();
         }
 
         @Override
         public boolean mouseClicked(MouseButtonEvent e, boolean doubled) {
-            for (int i = 0; i < NAMES.length; i++) {
-                if (e.x() >= cellX(i) && e.x() < cellX(i) + 150 && e.y() >= cellY(i) && e.y() < cellY(i) + 19) {
-                    on[i] = !on[i];
-                    return true;
-                }
+            int x = left(), y = top();
+            for (int c = 0; c < CATS.length; c++)
+                if (in(e.x(), e.y(), x + 6, y + 28 + c * 22, 76)) cat = c;
+            int row = 0;
+            for (int i : modules()) {
+                if (!in(e.x(), e.y(), x + 90, y + 28 + row++ * 20, 224)) continue;
+                if (e.button() == 1) {
+                    if (HAS_SIZE[i]) size[i] = (size[i] + 1) % SIZES.length;
+                } else on[i] = !on[i];
             }
-            if (Math.abs(e.x() - width / 2.0) < 90) {
-                if (Math.abs(e.y() - (height / 2 + 84)) < 8) theme = (theme + 1) % THEMES.length;
-                if (Math.abs(e.y() - (height / 2 + 102)) < 8) goal = null;
-            }
+            if (in(e.x(), e.y(), x + 6, y + 191, 80)) theme = (theme + 1) % THEMES.length;
+            if (in(e.x(), e.y(), x + 6, y + 209, 80)) goal = null;
             return true;
         }
 
