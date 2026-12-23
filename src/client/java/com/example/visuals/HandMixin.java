@@ -1,6 +1,7 @@
 package com.example.visuals.mixin;
 import com.example.visuals.VisualsClient;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -13,6 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ItemInHandRenderer.class)
 public class HandMixin {
+    @ModifyVariable(method = "renderArmWithItem", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private int saturn$light(int light) {
+        return VisualsClient.handLight(light);
+    }
+
     @Inject(method = "renderArmWithItem", at = @At("HEAD"))
     private void saturn$before(AbstractClientPlayer player, float partial, float pitch, InteractionHand hand,
             float swing, ItemStack item, float equip, PoseStack pose, SubmitNodeCollector nodes, int light,

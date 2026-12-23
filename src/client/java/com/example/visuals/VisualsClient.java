@@ -48,10 +48,11 @@ public class VisualsClient implements ClientModInitializer {
             "Compass", "Session Time", "Speed Graph", "Held Count", "Durability Alert", "Food Info",
             "Death Point", "Nether Coords", "Arrow Count", "Gapple Count", "Day Counter", "Cooldowns",
             "Memory", "Combo", "Hit Distance", "Wings", "Orbs", "Footsteps", "Target Souls",
-            "Custom Hands", "Swing Style", "Custom Fog", "Menu Style", "Hand Distance"};
+            "Custom Hands", "Swing Style", "Custom Fog", "Menu Style", "Hand Distance",
+            "Auto Sprint", "Glow Hand", "Speed Lines"};
     static final String[] CATS = {"Мир", "ПВП", "Визуалы", "Экран", "Буст FPS", "Инфо"};
     static final int[] CAT = {3,3,3,3,3,1,3,3,2,2,2,1,3,1,0,2,1,1,1,0,0,3,4,4,4,4,3,
-            3,5,3,5,3,5,5,5,5,5,5,3,5,1,1,2,2,2,1,2,2,0,3,2};
+            3,5,3,5,3,5,5,5,5,5,5,3,5,1,1,2,2,2,1,2,2,0,3,2,1,2,3};
     static final int[] SIZES = {50, 75, 100, 125, 150, 200};
     static final int[] size = new int[NAMES.length];
     static final boolean[] HAS_SIZE = new boolean[NAMES.length];
@@ -88,7 +89,8 @@ public class VisualsClient implements ClientModInitializer {
             "Голод и насыщение", "Где ты умер", "Координаты ада", "Запас стрел", "Яблоки", "День мира",
             "Перезарядка вещей", "Память Java", "Серия ударов", "Дистанция удара", "Крылья (F5)",
             "Шары вокруг (F5)", "Следы шагов", "Духи вокруг цели", "Размер предмета", "Стиль удара, ПКМ",
-            "Дальность тумана", "Главное меню", "Руки ближе/дальше"};
+            "Дальность тумана", "Главное меню", "Руки ближе/дальше",
+            "Бег без кнопки", "Светящаяся рука", "Линии скорости"};
 
     /** Меняет обычные настройки игры; выключение возвращает стандартные. */
     static void apply(int i) {
@@ -114,7 +116,9 @@ public class VisualsClient implements ClientModInitializer {
         }
         g.fill(x, y + r, x + w, y + h - r, c);
     }
-    static final String[] THEMES = {"Saturn", "Rainbow", "Purple", "Ocean", "Sakura"};
+    static final String[] THEMES = {"Saturn", "Rainbow", "Purple", "Ocean", "Sakura", "Своя"};
+    static final float[] hsb = {0.75f, 0.6f, 1f, 0.6f}; // тон, сочность, яркость, плотность стекла
+    private boolean sprinting;
     static final boolean[] on = new boolean[NAMES.length];
     static final float[] anim = new float[NAMES.length];
     static int theme;
@@ -191,6 +195,8 @@ public class VisualsClient implements ClientModInitializer {
             for (int i = 0; i < size.length; i++)
                 size[i] = Math.floorMod(Integer.parseInt(p.getProperty(NAMES[i] + ".size", "2")), SIZES.length);
             theme = Math.floorMod(Integer.parseInt(p.getProperty("theme", "0")), THEMES.length);
+            for (int i = 0; i < hsb.length; i++)
+                hsb[i] = Float.parseFloat(p.getProperty("hsb" + i, "" + hsb[i]));
             for (int i = 0; i < off.length; i++) {
                 off[i][0] = Integer.parseInt(p.getProperty("x" + i, "0"));
                 off[i][1] = Integer.parseInt(p.getProperty("y" + i, "0"));
@@ -203,6 +209,7 @@ public class VisualsClient implements ClientModInitializer {
         for (int i = 0; i < on.length; i++) p.setProperty(NAMES[i], "" + on[i]);
         for (int i = 0; i < size.length; i++) p.setProperty(NAMES[i] + ".size", "" + size[i]);
         p.setProperty("theme", "" + theme);
+        for (int i = 0; i < hsb.length; i++) p.setProperty("hsb" + i, "" + hsb[i]);
         for (int i = 0; i < off.length; i++) {
             p.setProperty("x" + i, "" + off[i][0]);
             p.setProperty("y" + i, "" + off[i][1]);
@@ -221,6 +228,8 @@ public class VisualsClient implements ClientModInitializer {
             case 2 -> mix(0xFF8B5CFF, 0xFFE0A8FF, w);
             case 3 -> mix(0xFF2F80FF, 0xFF45F0E0, w);
             case 4 -> mix(0xFFFF6FA5, 0xFFFFD1E0, w);
+            case 5 -> mix(java.awt.Color.HSBtoRGB(hsb[0], hsb[1], hsb[2]),
+                    java.awt.Color.HSBtoRGB(hsb[0] + 0.08f, hsb[1] * 0.5f, hsb[2]), w);
             default -> mix(0xFFFF9E3D, 0xFFFFE08A, w);
         };
     }
@@ -238,9 +247,14 @@ public class VisualsClient implements ClientModInitializer {
 
     static void box(GuiGraphics g, int x, int y, int w, int h) {
         round(g, x - 1, y - 1, w + 2, h + 2, 6, alpha(color(0), 0.18f));
-        round(g, x, y, w, h, 5, 0xE012121C);
+        round(g, x, y, w, h, 5, glass(0x12121C));
+        g.fill(x + 5, y + 1, x + w - 5, y + 2, 0x22FFFFFF);
         for (int i = 6; i < w - 6; i++)
             g.fill(x + i, y, x + i + 1, y + 1, alpha(color(i / 3), 1 - Math.abs(i - w / 2f) / (w / 2f)));
+    }
+
+    static int glass(int rgb) {
+        return alpha(rgb, 0.25f + hsb[3] * 0.65f);
     }
 
     static void text(GuiGraphics g, String s, int x, int y, int c) {
@@ -286,6 +300,10 @@ public class VisualsClient implements ClientModInitializer {
             return;
         }
         if (mc.isPaused()) return;
+        boolean run = on[51] && mc.options.keyUp.isDown() && mc.screen == null;
+        if (run) mc.options.keySprint.setDown(true);
+        else if (sprinting) mc.options.keySprint.setDown(false);
+        sprinting = run;
         ticks++;
         if (p.isDeadOrDying()) death = p.position();
         double moved = Math.hypot(p.getX() - p.xOld, p.getZ() - p.zOld);
@@ -522,6 +540,15 @@ public class VisualsClient implements ClientModInitializer {
             }
             end(g);
         }
+        if (on[53] && p.isSprinting()) for (int i = 0; i < 28; i++) {
+            double a = i * 2.4 + (now / 90) * 0.7;
+            float near = 0.75f + (i % 5) * 0.05f, cos = (float) Math.cos(a), sin = (float) Math.sin(a);
+            line(g, w / 2f + cos * w * 0.6f * near, h / 2f + sin * h * 0.6f * near,
+                    w / 2f + cos * w * 0.7f, h / 2f + sin * h * 0.7f, alpha(color(i), 0.35f), 1);
+        }
+        if (on[52] && mc.options.getCameraType().isFirstPerson())
+            for (int i = 1; i <= 6; i++)
+                round(g, w - 90 - i * 16, h - 45 - i * 11, i * 32, i * 22, i * 11, alpha(color(0), 0.035f));
         extras(g, mc, w, h, now);
         float hit = 1 - (now - hitTime) / 300f;
         if (on[11] && hit > 0) for (int sx = -1; sx <= 1; sx += 2)
@@ -644,23 +671,11 @@ public class VisualsClient implements ClientModInitializer {
             super(Component.literal("Saturn Visuals"));
         }
 
-        private int left() { return width / 2 - 200; }
+        private int left() { return width / 2 - 190; }
 
         private int top() { return height / 2 - 118; }
 
         private static int page;
-
-        private int pages() {
-            int n = 0;
-            for (int c : CAT) if (c == cat) n++;
-            return Math.max(1, (n + 9) / 10);
-        }
-
-        private List<Integer> modules() {
-            page = Math.min(page, pages() - 1);
-            List<Integer> all = everything();
-            return all.subList(page * 10, Math.min(all.size(), page * 10 + 10));
-        }
 
         private List<Integer> everything() {
             List<Integer> list = new ArrayList<>();
@@ -668,9 +683,17 @@ public class VisualsClient implements ClientModInitializer {
             return list;
         }
 
-        private int cardX(int n) { return left() + 100 + (n % 2) * 148; }
+        private int pages() { return Math.max(1, (everything().size() + 9) / 10); }
 
-        private int cardY(int n) { return top() + 40 + (n / 2) * 37; }
+        private List<Integer> modules() {
+            page = Math.min(page, pages() - 1);
+            List<Integer> all = everything();
+            return all.subList(page * 10, Math.min(all.size(), page * 10 + 10));
+        }
+
+        private int cardX(int n) { return left() + 10 + (n % 2) * 182; }
+
+        private int cardY(int n) { return top() + 58 + (n / 2) * 30; }
 
         private static boolean in(double mx, double my, int x, int y, int w, int h) {
             return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -678,71 +701,48 @@ public class VisualsClient implements ClientModInitializer {
 
         @Override
         public void render(GuiGraphics g, int mx, int my, float delta) {
-            float t = Math.min(1, (System.currentTimeMillis() - opened) / 300f);
+            float t = Math.min(1, (System.currentTimeMillis() - opened) / 280f);
             float ease = 1 - (1 - t) * (1 - t) * (1 - t);
             int x = left(), y = top();
-            g.fillGradient(0, 0, width, height, alpha(0xFF05050A, ease * 0.5f), alpha(color(0), ease * 0.25f));
-            // звёзды на фоне
-            long now = System.currentTimeMillis();
-            for (int i = 0; i < 60; i++) {
-                int sx = (int) ((i * 97 + now / (40 + i % 5 * 12)) % Math.max(1, width));
-                int sy = (i * 53) % Math.max(1, height);
-                g.fill(sx, sy, sx + 1 + i % 2, sy + 1 + i % 2, alpha(color(i), ease * 0.7f));
-            }
             g.pose().pushMatrix();
-            g.pose().translate(width / 2f, height / 2f);
-            g.pose().scale(0.85f + 0.15f * ease, 0.85f + 0.15f * ease);
-            g.pose().translate(-width / 2f, -height / 2f);
-            for (int i = 4; i > 0; i--)
-                round(g, x - i, y - i, 400 + i * 2, 236 + i * 2, 10 + i, alpha(color(i * 5), 0.07f));
-            round(g, x, y, 400, 236, 10, 0xF20E0E17);
-            round(g, x + 5, y + 5, 88, 226, 8, 0xFF151521);
+            g.pose().translate(0, (1 - ease) * 40);
+            for (int i = 5; i > 0; i--)
+                round(g, x - i, y - i, 380 + i * 2, 236 + i * 2, 12 + i, alpha(color(i * 5), 0.04f));
+            round(g, x - 1, y - 1, 382, 238, 13, 0x40FFFFFF);
+            round(g, x, y, 380, 236, 12, glass(0x0C0C14));
 
-            // логотип: планета с кольцом
-            round(g, x + 14, y + 13, 14, 14, 7, color(0));
-            line(g, x + 10, y + 25, x + 32, y + 14, color(30), 2);
-            text(g, "SATURN", x + 37, y + 12, color(0));
-            text(g, "visuals", x + 37, y + 22, 0xFF77778C);
+            round(g, x + 12, y + 9, 12, 12, 6, color(0));
+            line(g, x + 8, y + 20, x + 28, y + 10, color(30), 2);
+            text(g, "SATURN VISUALS", x + 34, y + 11, 0xFFFFFFFF);
+            round(g, x + 306, y + 6, 64, 18, 9, 0x30FFFFFF);
+            g.drawCenteredString(font, "HUD", x + 338, y + 11, color(0));
+            round(g, x + 236, y + 6, 64, 18, 9, 0x30FFFFFF);
+            g.drawCenteredString(font, "Цвет", x + 268, y + 11, color(20));
 
-            slider += (cat - slider) * 0.2f;
-            round(g, x + 10, y + 40 + Math.round(slider * 24), 78, 21, 6, alpha(color(0), 0.35f));
-            round(g, x + 10, y + 44 + Math.round(slider * 24), 3, 13, 1, color(0));
+            slider += (cat - slider) * 0.22f;
+            round(g, x + 10, y + 30, 360, 20, 10, 0x28000000);
+            round(g, x + 10 + Math.round(slider * 60), y + 30, 60, 20, 10, alpha(color(0), 0.55f));
             for (int c = 0; c < CATS.length; c++)
-                text(g, CATS[c], x + 19, y + 47 + c * 24, c == cat ? 0xFFFFFFFF : 0xFF8A8AA0);
-
-            text(g, "Темы", x + 14, y + 190, 0xFF77778C);
-            int current = theme;
-            for (int i = 0; i < THEMES.length; i++) {
-                theme = i;
-                int dot = color(0);
-                if (i == current) round(g, x + 11 + i * 16, y + 204, 12, 12, 6, 0xFFFFFFFF);
-                round(g, x + 13 + i * 16, y + 206, 8, 8, 4, dot);
-            }
-            theme = current;
-
-            text(g, CATS[cat], x + 102, y + 14, 0xFFFFFFFF);
-            text(g, "Колесо: стр. " + (page + 1) + "/" + pages() + "  |  ПКМ настройка", x + 102, y + 25, 0xFF66667C);
-            round(g, x + 240, y + 12, 74, 18, 6, 0xFF1C1C2A);
-            text(g, "Двигать HUD", x + 244, y + 17, color(0));
-            round(g, x + 318, y + 12, 74, 18, 6, 0xFF1C1C2A);
-            text(g, "Сброс метки", x + 323, y + 17, 0xFFAAAABC);
+                g.drawCenteredString(font, CATS[c], x + 40 + c * 60, y + 36, c == cat ? 0xFFFFFFFF : 0xFFAAAABB);
 
             List<Integer> list = modules();
             for (int n = 0; n < list.size(); n++) {
                 int i = list.get(n), cx = cardX(n), cy = cardY(n);
                 knob[i] += ((on[i] ? 1 : 0) - knob[i]) * 0.2f;
-                glow[i] += ((in(mx, my, cx, cy, 144, 33) ? 1 : 0) - glow[i]) * 0.2f;
-                round(g, cx - 1, cy - 1, 146, 35, 7, alpha(color(i * 4), 0.08f + 0.5f * glow[i] + 0.2f * knob[i]));
-                round(g, cx, cy, 144, 33, 6, mix(0xFF171724, 0xFF222234, glow[i]));
-                text(g, NAMES[i], cx + 8, cy + 6, mix(0xFF9999AE, 0xFFFFFFFF, knob[i]));
+                glow[i] += ((in(mx, my, cx, cy, 178, 27) ? 1 : 0) - glow[i]) * 0.2f;
+                round(g, cx, cy, 178, 27, 8, alpha(0xFFFFFFFF, 0.05f + 0.08f * glow[i]));
+                round(g, cx, cy + 6, 2, 15, 1, alpha(color(i * 4), knob[i]));
+                text(g, NAMES[i], cx + 8, cy + 4, mix(0xFFB0B0C4, 0xFFFFFFFF, knob[i]));
                 g.pose().pushMatrix();
-                g.pose().translate(cx + 8, cy + 20);
-                g.pose().scale(0.75f, 0.75f);
-                text(g, DESC[i] + (HAS_SIZE[i] ? "  " + (i == 47 ? "№" + (size[i] % 3 + 1) : SIZES[size[i]] + "%") : ""), 0, 0, 0xFF6E6E86);
+                g.pose().translate(cx + 8, cy + 17);
+                g.pose().scale(0.7f, 0.7f);
+                text(g, DESC[i] + (HAS_SIZE[i] ? "  " + (i == 47 ? "№" + (size[i] % 3 + 1) : SIZES[size[i]] + "%") : ""), 0, 0, 0xFF9090A8);
                 g.pose().popMatrix();
-                round(g, cx + 115, cy + 6, 22, 11, 5, mix(0xFF34344A, color(i * 4), knob[i]));
-                round(g, cx + 117 + Math.round(11 * knob[i]), cy + 8, 7, 7, 3, 0xFFFFFFFF);
+                round(g, cx + 148, cy + 8, 22, 11, 5, mix(0x50FFFFFF, color(i * 4), knob[i]));
+                round(g, cx + 150 + Math.round(11 * knob[i]), cy + 10, 7, 7, 3, 0xFFFFFFFF);
             }
+            g.drawCenteredString(font, "стр. " + (page + 1) + "/" + pages() + " (колесо)  |  ЛКМ вкл  |  ПКМ настройка",
+                    x + 190, y + 216, 0xFF8888A0);
             g.pose().popMatrix();
         }
 
@@ -750,26 +750,23 @@ public class VisualsClient implements ClientModInitializer {
         public boolean mouseClicked(MouseButtonEvent e, boolean doubled) {
             int x = left(), y = top();
             for (int c = 0; c < CATS.length; c++)
-                if (in(e.x(), e.y(), x + 10, y + 40 + c * 24, 78, 21)) {
+                if (in(e.x(), e.y(), x + 10 + c * 60, y + 30, 60, 20)) {
                     cat = c;
                     page = 0;
                 }
-            for (int i = 0; i < THEMES.length; i++)
-                if (in(e.x(), e.y(), x + 11 + i * 16, y + 204, 14, 14)) theme = i;
-            if (in(e.x(), e.y(), x + 318, y + 12, 74, 18)) goal = null;
-            if (in(e.x(), e.y(), x + 240, y + 12, 74, 18)) {
-                minecraft.setScreen(new Editor());
-                return true;
-            }
-            List<Integer> list = modules();
-            for (int n = 0; n < list.size(); n++) {
-                int i = list.get(n);
-                if (!in(e.x(), e.y(), cardX(n), cardY(n), 144, 33)) continue;
-                if (e.button() == 1) {
-                    if (HAS_SIZE[i]) size[i] = (size[i] + 1) % SIZES.length;
-                } else {
-                    on[i] = !on[i];
-                    apply(i);
+            if (in(e.x(), e.y(), x + 306, y + 6, 64, 18)) minecraft.setScreen(new Editor());
+            else if (in(e.x(), e.y(), x + 236, y + 6, 64, 18)) minecraft.setScreen(new Palette());
+            else {
+                List<Integer> list = modules();
+                for (int n = 0; n < list.size(); n++) {
+                    int i = list.get(n);
+                    if (!in(e.x(), e.y(), cardX(n), cardY(n), 178, 27)) continue;
+                    if (e.button() == 1) {
+                        if (HAS_SIZE[i]) size[i] = (size[i] + 1) % SIZES.length;
+                    } else {
+                        on[i] = !on[i];
+                        apply(i);
+                    }
                 }
             }
             return true;
@@ -855,6 +852,8 @@ public class VisualsClient implements ClientModInitializer {
 
     public static float fogEnd() { return on[48] ? 64 * k(48) : 0; }
 
+    public static int handLight(int light) { return on[52] ? 0xF000F0 : light; }
+
     /** Положение, размер и анимация предмета в руке. */
     public static void hand(PoseStack pose, int side, float swing) {
         if (on[50]) pose.translate(side * 0.08f, 0, (k(50) - 1) * 0.5f);
@@ -891,5 +890,79 @@ public class VisualsClient implements ClientModInitializer {
                 text(g, "добро пожаловать", 42, 27 + bob, 0xFF9999AE);
             });
         });
+    }
+
+    /** Свой цвет интерфейса и прозрачность. */
+    static class Palette extends Screen {
+        private static final String[] LABELS = {"Тон", "Насыщенность", "Яркость", "Плотность стекла"};
+        private int held = -1;
+
+        Palette() {
+            super(Component.literal("Цвет"));
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mx, int my, float delta) {
+            int x = width / 2 - 110, y = height / 2 - 100;
+            round(g, x, y, 220, 200, 12, glass(0x0C0C14));
+            g.drawCenteredString(font, "Цвет интерфейса", width / 2, y + 10, color(0));
+            for (int n = 0; n < 4; n++) {
+                int by = y + 36 + n * 30;
+                text(g, LABELS[n], x + 20, by - 11, 0xFFCCCCDD);
+                for (int i = 0; i < 180; i++) {
+                    float v = i / 179f;
+                    int c = switch (n) {
+                        case 0 -> java.awt.Color.HSBtoRGB(v, 0.8f, 1f);
+                        case 1 -> java.awt.Color.HSBtoRGB(hsb[0], v, hsb[2]);
+                        case 2 -> java.awt.Color.HSBtoRGB(hsb[0], hsb[1], v);
+                        default -> alpha(color(0), 0.1f + v * 0.9f);
+                    };
+                    g.fill(x + 20 + i, by, x + 21 + i, by + 8, c);
+                }
+                round(g, x + 17 + (int) (hsb[n] * 179), by - 2, 7, 12, 3, 0xFFFFFFFF);
+            }
+            g.drawCenteredString(font, "Готовые темы: клик сюда (" + THEMES[theme] + ")", width / 2, y + 156, color(30));
+            g.drawCenteredString(font, "ESC - назад", width / 2, y + 180, 0xFF8888A0);
+        }
+
+        private void slide(double mx) {
+            hsb[held] = (float) Math.max(0, Math.min(1, (mx - (width / 2 - 90)) / 179));
+            if (held < 3) theme = 5;
+        }
+
+        @Override
+        public boolean mouseClicked(MouseButtonEvent e, boolean doubled) {
+            int y = height / 2 - 100;
+            for (int n = 0; n < 4; n++)
+                if (Math.abs(e.y() - (y + 40 + n * 30)) < 9) {
+                    held = n;
+                    slide(e.x());
+                }
+            if (Math.abs(e.y() - (y + 160)) < 9) theme = (theme + 1) % THEMES.length;
+            return true;
+        }
+
+        @Override
+        public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+            if (held >= 0) slide(e.x());
+            return true;
+        }
+
+        @Override
+        public boolean mouseReleased(MouseButtonEvent e) {
+            held = -1;
+            return true;
+        }
+
+        @Override
+        public void onClose() {
+            save();
+            minecraft.setScreen(new Menu());
+        }
+
+        @Override
+        public boolean isPauseScreen() {
+            return false;
+        }
     }
 }
