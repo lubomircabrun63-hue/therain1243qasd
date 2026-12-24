@@ -1,0 +1,1 @@
+{"required":true,"package":"com.example.visuals.mixin","compatibilityLevel":"JAVA_21","client":["HandMixin","FogMixin"],"injectors":{"defaultRequire":0}}
